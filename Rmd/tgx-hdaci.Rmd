@@ -252,7 +252,26 @@ log2ratios <- dplyr::select(log2ratios, -one_of(control))
 
 ```{r load_classifier}
 # Classifier for TK6 cells
-classifier_path <- file.path(params$projectdir, "resources", "HDACi_classifier_TK6_wID_wlog2FC.txt")
+
+if (tolower(gsub("[[:space:]-]", "", params$celltype)) %in% "tk6") {
+  classifier_path <- file.path(params$projectdir, "resources", "HDACi_classifier_TK6_wID_wlog2FC.txt")
+
+  HDACi_chems <- c("Api", "Mo", "Oxa", "Pan", "SBHA", "Scr", "Sodbuty", "Tac", "TSA", "Vor")
+  nHDACi_chems <- c("2-DG", "5-FU", "Ant", "Ble", "CdCl2", "Cisp", "CPT", "HU", "Tun", "Vin")
+
+  ngenes <- 81
+  heatmap_height <- 12
+} else if (tolower(gsub("[[:space:]-]", "", params$celltype)) %in% c("hepg2", "heparg")) {
+  classifier_path <- file.path(params$projectdir, "resources", "HDACi_classifier_HepaRG_wID_wlog2FC.txt")
+  HDACi_chems <- c("Api", "MOC", "Pan", "Scr", "Tac", "TSA", "Vor", "VPA")
+  nHDACi_chems <- c("2-DG", "AFB1", "AraC", "BaP", "Cisp", "CP", "EUG", "ENU", "GLY", "MMS.a", "MMS.b", "NDMA", "PG", "Urea", "ZDV")
+
+  ngenes <- 102
+  heatmap_height <- 13
+}
+
+nclassifierchems <- length(c(HDACi_chems, nHDACi_chems))
+
 classifier <- read.delim(classifier_path, sep = "\t")
 
 # Save the classifier IDs for later
@@ -264,13 +283,18 @@ classifier <- classifier %>%
   dplyr::select(-ID) %>%
   dplyr::rename(ID = Ensembl_Gene_ID) %>%
   dplyr::select(ID, everything()) %>%
-  distinct() %>%
-  dplyr::rename("5-FU" = X5.FU,
-         "2-DG" = X2.DG)
+  distinct()
 
-HDACi_chems <- c("Api", "Mo", "Oxa", "Pan", "SBHA", "Scr", "Sodbuty", "Tac", "TSA", "Vor")
+if (tolower(gsub("[[:space:]-]", "", params$celltype)) %in% "tk6") {
+  classifier <- classifier %>%
+    dplyr::rename("5-FU" = X5.FU,
+                  "2-DG" = X2.DG)
+} else if (tolower(gsub("[[:space:]-]", "", params$celltype)) %in% c("hepg2", "heparg")) {
+  classifier <- classifier %>%
+    dplyr::rename("2-DG" = "X2.DG")
+}
 
-nHDACi_chems <- c("2-DG", "5-FU", "Ant", "Ble", "CdCl2", "Cisp", "CPT", "HU", "Tun", "Vin")
+
 ```
 
 ```{r merge}
@@ -282,7 +306,7 @@ missed <- setdiff(classifier$ID, merged$ID)
 ```
 
 ### Mismatches
-There are **81** genes in the biomarker and your data matched **`r nmatched`** of them. 
+There are **`r ngenes`** genes in the biomarker and your data matched **`r nmatched`** of them. 
 
 The following genes were not found in your data: **`r missed`**.
 
@@ -321,7 +345,7 @@ df_pca <- df_pca %>% mutate(Group = case_when(
 # Add a new column with the row names
 df_pca$Label <- rownames(df_pca)
 
-testchem_pc1 <- df_pca[21:nrow(df_pca), ] %>%
+testchem_pc1 <- df_pca[(nclassifierchems + 1):nrow(df_pca), ] %>%
   dplyr::select(PC1, Label) %>%
   dplyr::rename(ID = Label)
 
@@ -364,18 +388,18 @@ merged_log2 <- merged_log2 %>%
 
 # Initialize a data frame to store the HC grouping results
 dendro_results_testchems <- data.frame(ID = character(), HC = character(), stringsAsFactors = FALSE)
-dendro_biomarker <- data.frame(ID = names(pc_calc[, 1:20]),
-                               HC = ifelse(names(pc_calc[, 1:20]) %in% HDACi_chems, "HDACi", "Non-HDACi"),
+dendro_biomarker <- data.frame(ID = names(pc_calc[, 1:nclassifierchems]),
+                               HC = ifelse(names(pc_calc[, 1:nclassifierchems]) %in% HDACi_chems, "HDACi", "Non-HDACi"),
                                stringsAsFactors = FALSE)
 
 # Dendrogram for each dose
-for (j in 21:ncol(pc_calc)){
+for (j in (nclassifierchems + 1):ncol(pc_calc)){
   cat(paste0("## ", colnames(pc_calc)[j], "\n"))
-  dendro <- dist(t(pc_calc[, c(1:20, j)]))
+  dendro <- dist(t(pc_calc[, c(1:nclassifierchems, j)]))
   dendro <- hclust(dendro, method = "average")
   dendro <- as.dendrogram(dendro)
-  labels_colors(dendro) <- c(rep("red", 10),
-                             rep("blue", 10),
+  labels_colors(dendro) <- c(rep("red", length(HDACi_chems)), # NOTE Have to check that the columns in classifier are in order of HDACi_chems followed by nHDACi_chems
+                             rep("blue", length(nHDACi_chems)),
                              "darkorange")[order.dendrogram(dendro)]
 
   # Increase the bottom margin to make room for x-axis labels
@@ -428,7 +452,7 @@ for (k in 1:(ncol(merged) - 9)){
 }
 
 # Save prediction info for summary table
-pred <- my_pred[21:nrow(my_pred), ] %>%
+pred <- my_pred[(nclassifierchems + 1):nrow(my_pred), ] %>%
   dplyr::select(samples, probH) %>%
   dplyr::rename(ID = samples)
 
@@ -511,7 +535,7 @@ t2 <- t2[match(colnames(std_win_log2), rownames(t2)), ]
 p <- pheatmap(std_win_log2,
               cluster_cols = FALSE,
               # cluster_rows = FALSE,
-              gaps_col = 20,
+              gaps_col = nclassifierchems,
               color = color_scale,
               breaks = breaks,
               clustering_method = "average",
@@ -519,9 +543,11 @@ p <- pheatmap(std_win_log2,
               clustering_distance_cols = "correlation",
               annotation_col = t2,
               annotation_colors = annotation_colors)
+
+
 ```
 
-```{r display_heatmap, fig.width=8, fig.height=12}
+```{r display_heatmap, fig.width=8, fig.height=heatmap_height}
 # This is necessary to make a heatmap with a reasonable legend
 # Remove the legends for PCA, HC, and NSC
 gt <- p$gtable
