@@ -480,7 +480,8 @@ t1 <- all_pc1 %>%
 t2 <- t1
 
 t2$PCA <- ifelse(sign(t1$PCA) == -1, "HDACi", "Non-HDACi")
-t2$NSC <- ifelse(t1$NSC > 0.5, "HDACi", "Non-HDACi")
+t2$NSC <- ifelse(t1$NSC > 0.9, "HDACi",
+                  ifelse(t1$NSC > 0.1, "Inconclusive", "Non-HDACi"))
 t2$Overall <- apply(t2[, c("PCA", "HC", "NSC")], 1, function(x) ifelse("HDACi" %in% x, "HDACi", "Non-HDACi"))
 
 rownames(t2) <- t2$ID
