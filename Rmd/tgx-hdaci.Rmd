@@ -479,7 +479,15 @@ t1 <- all_pc1 %>%
 
 t2 <- t1
 
-t2$PCA <- ifelse(sign(t1$PCA) == -1, "HDACi", "Non-HDACi")
+# Different PCA boundaries for TK6 vs HepaRG
+# TK6 centred around 0 because of 10 HDACi and 10 non-HDACi chemicals in the training set
+if (tolower(gsub("[[:space:]-]", "", params$celltype)) %in% "tk6") {
+  t2$PCA <- ifelse(sign(t1$PCA) == -1, "HDACi", "Non-HDACi")
+} else if (tolower(gsub("[[:space:]-]", "", params$celltype)) %in% c("hepg2", "heparg")) {
+  t2$PCA <- ifelse(t1$PCA > -2.14, "Non-HDACi",
+                   ifelse(t1$PCA < -2.42, "HDACi", "Inconclusive"))
+}
+
 t2$NSC <- ifelse(t1$NSC > 0.9, "HDACi",
                   ifelse(t1$NSC > 0.1, "Inconclusive", "Non-HDACi"))
 t2$Overall <- apply(t2[, c("PCA", "HC", "NSC")], 1, function(x) ifelse("HDACi" %in% x, "HDACi", "Non-HDACi"))
