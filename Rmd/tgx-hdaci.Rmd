@@ -268,9 +268,13 @@ if (tolower(gsub("[[:space:]-]", "", params$celltype)) %in% "tk6") {
 
   ngenes <- 102
   heatmap_height <- 13
+} else {
+  message("This analysis can be done on TK6, HepG2, and HepaRG cells. Your config indicates a different cell type.")
+  knitr::knit_exit()
 }
 
-nclassifierchems <- length(c(HDACi_chems, nHDACi_chems))
+training_chems <- c(HDACi_chems, nHDACi_chems)
+nclassifierchems <- length(training_chems)
 
 classifier <- read.delim(classifier_path, sep = "\t")
 
