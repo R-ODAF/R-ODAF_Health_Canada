@@ -117,19 +117,21 @@ Report prepared for: `r params$researcher_name`
 
 ***
 
-<span style="color:red;">
-WARNING: The TGx-HDACi biomarker was developed using the TK6 cell line after 4 hours of exposure [@cho_hdaci_2019].
-The results of this analysis may not be applicable to other cell lines, tissues, or experimental designs.
-</span>
-
-<span style="color:red;">Cell line used in this study: `r params$celltype` </span>
+# Biomarker Information
 
 This report shows the results of the TGx-HDACi biomarker analysis for the `r params$platform` platform. 
 
 TGX-HDACi was developed as a toxicogenomics signature to identify chemicals that cause histone deacetylase inhibition (HDACi).
-It uses an 81-gene classification tool generated from a training set of 20 chemicals: 10 HDACi and 10 non-HDACi chemicals. TK6 cells were exposed to specific doses of these chemicals for 4 hours, then the gene expression changes were measured using a whole-transcriptome TempO-Seq platform.
+A TGx-HDACi biomarker was originally developed using the TK6 cell line after 4 hours of exposure to a a training set of 20 chemicals (10 HDACi and 10 non-HDACi) [@cho_hdaci_2019]. The TK6 HDACi biomarker contains 81 genes.
+
+A second TGx_HDACi biomarker has recently been developed using the HepaRG cell line, as the TK6-based biomarker was found to not be applicable to other cell lines. HepaRG cells were exposed to 22 chemicals (8 HDACi and 14 non-HDACi) [@buick_hdaci_2026]. The HepaRG biomarker contains 102 genes.
+
+**The applicable biomarker was automatically chosen for the analyses below based on the cell line used in the study. If your study used a cell line other than TK6, HepaRG, or HepG2, the analysis was not performed.**
+<span style="color:red;">Cell line used in this study: `r params$celltype` </span>
 
 The probability that a tested chemical is HDACi is calculated based on the similarity of its gene expression profile to the agents in the classifier.
+
+## Statistical Analyses
 
 Three analyses are performed on test chemicals using the TGx-HDACi biomarker:
 
@@ -254,6 +256,7 @@ log2ratios <- dplyr::select(log2ratios, -one_of(control))
 # Classifier for TK6 cells
 
 if (tolower(gsub("[[:space:]-]", "", params$celltype)) %in% "tk6") {
+  biomarker_used <- "TK6"
   classifier_path <- file.path(params$projectdir, "resources", "HDACi_classifier_TK6_wID_wlog2FC.txt")
 
   HDACi_chems <- c("Api", "Mo", "Oxa", "Pan", "SBHA", "Scr", "Sodbuty", "Tac", "TSA", "Vor")
@@ -262,6 +265,7 @@ if (tolower(gsub("[[:space:]-]", "", params$celltype)) %in% "tk6") {
   ngenes <- 81
   heatmap_height <- 12
 } else if (tolower(gsub("[[:space:]-]", "", params$celltype)) %in% c("hepg2", "heparg")) {
+  biomarker_used <- "HepaRG"
   classifier_path <- file.path(params$projectdir, "resources", "HDACi_classifier_HepaRG_wID_wlog2FC.txt")
   HDACi_chems <- c("Api", "MOC", "Pan", "Scr", "Tac", "TSA", "Vor", "VPA")
   nHDACi_chems <- c("2-DG", "AFB1", "AraC", "BaP", "Cisp", "CP", "EUG", "ENU", "GLY", "MMS.a", "MMS.b", "NDMA", "PG", "Urea", "ZDV")
@@ -309,16 +313,22 @@ nmatched <- nrow(merged)
 missed <- setdiff(classifier$ID, merged$ID)
 ```
 
-### Mismatches
+### Biomarker selection and gene matching
+Because the cell line used in this experiment was `r params$celltype`, the biomarker used was `r biomarker_used`.
+
 There are **`r ngenes`** genes in the biomarker and your data matched **`r nmatched`** of them. 
 
 The following genes were not found in your data: **`r missed`**.
 
-Mismatches can happen because of differences in gene annotation between temposeq platforms.
+Mismatches can happen because of differences in gene annotation between platforms.
 
 # Principal Component Analysis
 
 The PCA plot is interactive. Hover over the points on the PCA plot to see chemical names.
+
+For the TK6 biomarker, test chemicals with PC1 > 0 are classified as non-HDACi, and test chemicals with PC1 < 0 are classified as HDACi.
+
+For the HepaRG biomarker, test chemicals with PC1 > -2.14 are classified as HDACi, test chemicals with PC1 < -2.42 are classified as non-HDACi, and those with values between -2.14 and -2.42 are considered inconclusive.
 
 ```{r PCA, warning=FALSE}
 # Done on log2 ratios
@@ -387,6 +397,9 @@ merged_log2 <- merged_log2 %>%
 
 
 # Hierarchical Clustering {.tabset .tabset-pills}
+
+Note that in the *HepaRG* biomarker, test chemical TSA clusters with the non-HDACi group, although it is an HDACi chemical.
+
 ```{r Dendrograms, results='asis'}
 # Done on centred and scaled log2 ratios
 
