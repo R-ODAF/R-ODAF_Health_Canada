@@ -417,18 +417,23 @@ for (j in (nclassifierchems + 1):ncol(pc_calc)){
 
   # Cut the dendrogram into 2 groups
   dendro_groups <- cutree(dendro, k = 2)
-  test_sample_group <- dendro_groups[length(dendro_groups)]
+  test_id <- colnames(pc_calc)[j]
+  test_sample_group <- dendro_groups[[test_id]]
 
-  # Count the number of HDACi chemicals that are in the same group as the test sample
-  same_group_count <- sum(dendro_groups[names(dendro_groups) %in% HDACi_chems] == test_sample_group)
+  # Get names of cluster members, excluding the test sample
+  cluster_members <- names(dendro_groups)[dendro_groups == test_sample_group]
+  training_members <- cluster_members[cluster_members %in% training_chems]
 
-  # Find if test sample is in the same group as all HDACi chemicals
-  if (same_group_count == length(HDACi_chems)) {
+  # Count how many HDACi and non-HDACi chemicals are in the same cluster as the test sample
+  hdaci_votes <- sum(training_members %in% HDACi_chems)
+  non_hdaci_votes <- sum(training_members %in% nHDACi_chems)
+
+  if (hdaci_votes > non_hdaci_votes) {
     result <- "HDACi"
-  } else if (same_group_count > 0) {
-    result <- "UNCERTAIN"
-  } else {
+  } else if (non_hdaci_votes > hdaci_votes) {
     result <- "Non-HDACi"
+  } else {
+    result <- "INCONCLUSIVE"
   }
 
   # Save results for summary table
