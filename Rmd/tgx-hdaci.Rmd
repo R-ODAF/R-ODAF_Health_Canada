@@ -523,7 +523,7 @@ color_scale <- colorRampPalette(c("blue", "white", "gold1"))(17)
 # Define the color mapping for each annotation bar
 annotation_colors <- list(
   PCA = c("Non-HDACi" = "blue", "HDACi" = "red"),
-  HC = c("Non-HDACi" = "blue", "UNCERTAIN" = "yellow", "HDACi" = "red"),
+  HC = c("Non-HDACi" = "blue", "Inconclusive" = "yellow", "HDACi" = "red"),
   NSC = c("Non-HDACi" = "blue", "HDACi" = "red"),
   Overall = c("Non-HDACi" = "blue", "HDACi" = "red")
 )
@@ -543,8 +543,6 @@ p <- pheatmap(std_win_log2,
               clustering_distance_cols = "correlation",
               annotation_col = t2,
               annotation_colors = annotation_colors)
-
-
 ```
 
 ```{r display_heatmap, fig.width=8, fig.height=heatmap_height}
@@ -574,36 +572,36 @@ grid::grid.draw(gt)
 
 ```{r summary}
 # Create a summary table of test chemicals
-summary_table1 <- testchem_pc1 %>%
-  merge(dendro_results_testchems, by = "ID") %>%
-  merge(pred, by = "ID") %>%
-  dplyr::rename(PCA = PC1, NSC = probH)
+# Create a summary table of test chemicals
+summary_table <- t2 %>% filter(!row.names(t2) %in% training_chems)
 
-# Initialize
-summary_table2 <- summary_table1
+# Color the Overall column for display in the HTML report
+display_table <- summary_table
+display_table$Overall <- vapply(display_table$Overall, function(x) {
+  color <- dplyr::case_when(
+    x == "HDACi" ~ "red",
+    x == "Non-HDACi" ~ "blue",
+    x == "Inconclusive" ~ "yellow",
+    TRUE ~ "black"
+  )
+  cell_spec(x, format = "html", color = color)
+}, character(1))
 
-# Assign "HDACi" or "Non-HDACi" based on results in the three tests
-summary_table2$PCA <- ifelse(sign(summary_table1$PCA) == -1, "HDACi", "Non-HDACi")
-summary_table2$HC <- summary_table1$HC
-summary_table2$NSC <- ifelse(summary_table1$NSC == 1, "HDACi", "Non-HDACi")
-summary_table2$Overall <- apply(summary_table2[, c("PCA", "HC", "NSC")], 1, function(x) ifelse("HDACi" %in% x, "HDACi", "Non-HDACi"))
-
-# Color table cells
-color_cells <- function(x) {
-  ifelse(x == "HDACi", cell_spec(x, "html", color = "red"), cell_spec(x, "html", color = "blue"))
-}
-summary_table2$Overall <- sapply(summary_table2$Overall, color_cells)
-
-# Print the formatted table
-kable(summary_table2, caption = "Summary Table", escape = FALSE) %>%
+kable(display_table, format = "html", caption = "Summary Table", escape = FALSE) %>%
   kable_styling("striped", full_width = FALSE)
 
+# Add IDs and write the unformatted values to CSV
+summary_table$ID <- rownames(summary_table)
+summary_table <- summary_table %>% select(ID, everything())
 
-# Output the summary table to a file
-# Remove HTML tags from the 'Overall' column
-summary_table2$Overall <- gsub("<.*?>", "", summary_table2$Overall)
-
-write.csv(summary_table2, file = file.path(paths$reports_dir, paste0(params$reports_filter, "_tgx-HDACi_results.csv")), row.names = FALSE)
+write.csv(
+  summary_table,
+  file = file.path(
+    paths$reports_dir,
+    paste0(params$reports_filter, "_tgx-HDACi_results.csv")
+  ),
+  row.names = FALSE
+)
 ```
 
 
