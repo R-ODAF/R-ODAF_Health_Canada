@@ -446,7 +446,7 @@ for (j in (nclassifierchems + 1):ncol(pc_calc)){
   } else if (non_hdaci_votes > hdaci_votes) {
     result <- "Non-HDACi"
   } else {
-    result <- "INCONCLUSIVE"
+    result <- "Inconclusive"
   }
 
   # Save results for summary table
