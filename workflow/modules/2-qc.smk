@@ -122,7 +122,11 @@ else:
 #####################
 
 # Set expected inputs for studywide QC, depending on platform
-studywide_qc_input = [qc_dir / "MultiQC_Report.html", processed_dir / "count_table.tsv", genome_removed,]
+studywide_qc_input = [
+    qc_dir / "MultiQC_Report.html",
+    processed_dir / "count_table.tsv",
+    sm_temp_dir / "genome_removed",
+]
 if common_config["platform"] == "DRUG-Seq":
     # For drugseq, add deduplication count files to input list
     DEDUP_FILES = expand(qc_dir / "drugseqQC/{library}_umi{method}_dedup_countsums.txt", 

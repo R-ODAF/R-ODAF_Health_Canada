@@ -53,7 +53,8 @@ star_index_identity = hashlib.sha256(
 STAR_index = star_index_root / f"STAR_index-{star_index_identity}"
 STAR_index_manifest = STAR_index / "index_manifest.txt"
 genome_loaded = sm_temp_dir / f"genome.{star_index_identity}.loaded"
-genome_removed = sm_temp_dir / f"genome.{star_index_identity}.removed"
+genome_removed_index = sm_temp_dir / f"genome.{star_index_identity}.removed"
+genome_removed = sm_temp_dir / "genome_removed"
 
 # Build STAR index if not already present
 rule STAR_make_index:
@@ -133,7 +134,7 @@ if "AZ_BATCH_POOL_ID" not in os.environ:
             idx = genome_loaded,
             bams = expand(str(align_dir / "{sample}.Aligned.toTranscriptome.out.bam"), sample=SAMPLES)
         output:
-            touch(genome_removed)
+            touch(genome_removed_index)
         conda:
             "../envs/preprocessing.yml"
         params:
@@ -143,6 +144,19 @@ if "AZ_BATCH_POOL_ID" not in os.environ:
             STAR --genomeLoad Remove --genomeDir {params.genome_dir}
             rm Log.progress.out Log.final.out Log.out SJ.out.tab Aligned.out.sam
             '''
+
+    rule stable_genome_removed:
+        """Create the stable marker after unloading the identity-specific index.
+
+        Standalone QC uses this filename to check preprocessing completion without
+        loading the preprocessing rules.
+        """
+        input:
+            genome_removed_index
+        output:
+            genome_removed
+        shell:
+            "touch {output:q}"
 
 
 # Run STAR. Depends on config settings.

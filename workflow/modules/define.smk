@@ -27,7 +27,16 @@ main_dir = Path(main_dir)
 
 # Record the version of STAR and RSEM (RNA-seq only)
 # Will be used in align.smk to check whether the index/indices should be remade
-preprocessing_env_file = Path(workflow.basedir) / "envs/preprocessing.yml"
+# workflow_root section makes sure the path is right whether using snakemake -s <etc> or snakemake -s workflow/modules/<etc>
+workflow_root = Path(workflow.basedir)
+if not (workflow_root / "envs").is_dir():
+    workflow_root = workflow_root.parent
+if not (workflow_root / "envs").is_dir():
+    raise FileNotFoundError(
+        f"Could not find the workflow envs directory relative to {workflow.basedir}"
+    )
+
+preprocessing_env_file = workflow_root / "envs/preprocessing.yml"
 with preprocessing_env_file.open() as env_file:
     preprocessing_env = yaml.safe_load(env_file)
 

@@ -1,5 +1,8 @@
 include: "define.smk"
 
+import hashlib
+import json
+
 # STARsolo parameters
 cb_start = 1 # Cell barcode start position
 cb_len = 14 # Cell barcode length
@@ -9,6 +12,72 @@ mapq_unique = 60 # Mapping quality threshold
 strand = "Forward" # Forward, Reverse, or Unstranded
 cell_filter = "None" # STARsolo cell filtering
 multimap_nmax = 1 # Maximum number of multimapping alignments to output
+
+drugseq_env_file = workflow_root / "envs/drugseq.yaml"
+with drugseq_env_file.open() as env_file:
+    drugseq_env = yaml.safe_load(env_file)
+
+drugseq_star_dependencies = [
+    str(dependency).rsplit("::", 1)[-1]
+    for dependency in drugseq_env["dependencies"]
+    if str(dependency).rsplit("::", 1)[-1].lower().startswith("star=")
+]
+if len(drugseq_star_dependencies) != 1:
+    raise ValueError(
+        "workflow/envs/drugseq.yaml must contain exactly one pinned STAR dependency"
+    )
+DRUGSEQ_STAR_VERSION = drugseq_star_dependencies[0].split("=", 1)[1]
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as input_file:
+        for chunk in iter(lambda: input_file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+drugseq_star_index_parameters = {"runMode": "genomeGenerate"}
+include_ercc = pipeline_config["include_ercc"]
+drugseq_reference_hashes = {
+    "genome_sha256": sha256_file(genome_filepath),
+    "annotation_sha256": sha256_file(annotation_filepath),
+}
+if include_ercc:
+    drugseq_reference_hashes.update(
+        {
+            "ercc_fasta_sha256": sha256_file(ercc_fasta),
+            "ercc_gtf_sha256": sha256_file(ercc_gtf),
+        }
+    )
+
+drugseq_star_index_identity_record = {
+    "include_ercc": include_ercc,
+    "reference_hashes": drugseq_reference_hashes,
+    "star_version": DRUGSEQ_STAR_VERSION,
+    "parameters": drugseq_star_index_parameters,
+}
+drugseq_star_index_identity = hashlib.sha256(
+    json.dumps(drugseq_star_index_identity_record, sort_keys=True).encode("utf-8")
+).hexdigest()[:16]
+index_dir = star_index_root / f"STAR_index-{drugseq_star_index_identity}"
+drugseq_star_index_manifest = index_dir / "index_manifest.txt"
+genome_removed_index = sm_temp_dir / f"genome.{drugseq_star_index_identity}.removed"
+genome_removed = sm_temp_dir / "genome_removed"
+
+if include_ercc:
+    genome_fasta = (
+        star_index_root
+        / f"{pipeline_config['genome_name']}_ERCC_combined-{drugseq_star_index_identity}.fa"
+    )
+    genome_gtf = (
+        star_index_root
+        / f"{pipeline_config['genome_name']}_ERCC_combined-{drugseq_star_index_identity}.gtf"
+    )
+else:
+    genome_fasta = genome_filepath
+    genome_gtf = annotation_filepath
+
 
 rule pp_ds_all:
     input: sm_temp_dir / "drugseq_preprocess_complete"
@@ -24,7 +93,7 @@ rule preprocess_output_files:
         # Final combined count table
         processed_dir / "count_table.tsv",
         # Unload the STAR index from memory
-        sm_temp_dir / "genome.removed"
+        genome_removed
     output:
         preprocess_complete_dummy = sm_temp_dir / "drugseq_preprocess_complete"
     shell:
@@ -105,12 +174,11 @@ rule barcodes_w_IDs:
 # STARsolo alignment and matrix production
 ####################################################################################
 
-if pipeline_config["include_ercc"] == True:
+if include_ercc:
     rule combine_reference_genomes:
         """Combine reference genome and annotation with ERCC spike-ins if requested
         
-        Output is stored in genomedir so it can be reused across projects.
-        Only runs if include_ercc is TRUE (triggered by rule star_index)
+        Output is stored with the matching content-addressed STAR index.
         """
         input:
             primary_fasta=genome_filepath,
@@ -122,25 +190,32 @@ if pipeline_config["include_ercc"] == True:
             combined_gtf=genome_gtf
         shell:
             """
-            cat {input.primary_fasta} {input.ercc_fasta} > {output.combined_fasta}
-            cat {input.primary_gtf} {input.ercc_gtf} > {output.combined_gtf}
+            cat {input.primary_fasta:q} {input.ercc_fasta:q} > {output.combined_fasta:q}
+            cat {input.primary_gtf:q} {input.ercc_gtf:q} > {output.combined_gtf:q}
             """
 
 
 rule star_index:
     """Create STAR genome index including ERCC spike-ins if applicable
     
-    Index is stored in genomedir so it can be reused across projects.
+    Index is stored by reference content and STAR version for safe reuse.
     Uses combined files if include_ercc is TRUE, otherwise uses primary files.
     """
     input:
         fasta=genome_fasta,
         gtf=genome_gtf
     output:
-        genome=index_genome,
+        manifest=drugseq_star_index_manifest,
     params:
         genomeDir=index_dir,
-        threads=workflow.cores
+        threads=workflow.cores,
+        star_version=DRUGSEQ_STAR_VERSION,
+        index_identity=drugseq_star_index_identity,
+        genome_sha256=drugseq_reference_hashes["genome_sha256"],
+        annotation_sha256=drugseq_reference_hashes["annotation_sha256"],
+        ercc_fasta_sha256=drugseq_reference_hashes.get("ercc_fasta_sha256", "not_used"),
+        ercc_gtf_sha256=drugseq_reference_hashes.get("ercc_gtf_sha256", "not_used"),
+        star_parameters=json.dumps(drugseq_star_index_parameters, sort_keys=True)
     conda:
         "../envs/drugseq.yaml"
     resources:
@@ -148,11 +223,28 @@ rule star_index:
         threads=workflow.cores
     shell:
         """
+        actual_star_version=$(STAR --version 2>&1)
+        case "$actual_star_version" in
+            *"{params.star_version}"*) ;;
+            *)
+                echo "Expected STAR {params.star_version}, but found: $actual_star_version" >&2
+                exit 1
+                ;;
+        esac
+        mkdir -p {params.genomeDir:q}
         STAR --runMode genomeGenerate \
-            --genomeDir {params.genomeDir} \
-            --genomeFastaFiles {input.fasta} \
-            --sjdbGTFfile {input.gtf} \
+            --genomeDir {params.genomeDir:q} \
+            --genomeFastaFiles {input.fasta:q} \
+            --sjdbGTFfile {input.gtf:q} \
             --runThreadN {params.threads}
+        printf '%s\\n' \
+            'index_identity={params.index_identity}' \
+            'genome_sha256={params.genome_sha256}' \
+            'annotation_sha256={params.annotation_sha256}' \
+            'ercc_fasta_sha256={params.ercc_fasta_sha256}' \
+            'ercc_gtf_sha256={params.ercc_gtf_sha256}' \
+            'star_version={params.star_version}' \
+            'star_parameters={params.star_parameters}' > {output.manifest:q}
         """
 
 # rule STAR_load:
@@ -175,22 +267,35 @@ rule STAR_unload:
         # idx = sm_temp_dir / "genome.loaded",
         bams = expand(processed_dir / "{library}/STARsolo/Aligned.sortedByCoord.out.bam", library=LIBRARIES)
     output:
-        touch(sm_temp_dir / "genome.removed")
+        touch(genome_removed_index)
     conda:
         "../envs/drugseq.yaml"
     params:
         genome_dir = index_dir
     shell:
         """
-        STAR --genomeLoad Remove --genomeDir {params.genome_dir}
+        STAR --genomeLoad Remove --genomeDir {params.genome_dir:q}
         """
+
+rule stable_genome_removed:
+    """Create the stable marker after unloading the identity-specific index.
+
+    Standalone QC uses this filename to check preprocessing completion without
+    loading the preprocessing rules.
+    """
+    input:
+        genome_removed_index
+    output:
+        genome_removed
+    shell:
+        "touch {output:q}"
 
 rule starsolo:
     """Align reads and generate count matrices using STARsolo"""
     input:
         r2=os.path.join(raw_dir, "{library}_R2.fastq.gz"),
         r1=os.path.join(raw_dir, "{library}_R1.fastq.gz"),
-        genome=index_genome,
+        index=drugseq_star_index_manifest,
         barcodes=output_dir / "barcodes/barcode_whitelist.txt"
     output:
         processed_dir / "{library}/STARsolo/Aligned.sortedByCoord.out.bam",
@@ -230,7 +335,7 @@ rule starsolo:
             --soloStrand {params.strand} \
             --quantMode GeneCounts \
             --outBAMsortingThreadN {params.bam_threads} \
-            --genomeDir {params.genomeDir} \
+            --genomeDir {params.genomeDir:q} \
             --soloType CB_UMI_Simple \
             --soloCBstart {params.cb_start} \
             --soloCBlen {params.cb_len} \
@@ -275,7 +380,6 @@ rule combine_counttables:
         metadata=metadata_file
     output: 
         counttable = processed_dir / "count_table.tsv", # To fit into current R-ODAF needs
-        # dummy= sm_temp_dir / "genome.removed" # Super annoying, but other preprocessing paths make it, needed for QC to run
     shell:
         """
         python scripts/combine_counts.py {input.metadata} {input.tables} {output.counttable}
